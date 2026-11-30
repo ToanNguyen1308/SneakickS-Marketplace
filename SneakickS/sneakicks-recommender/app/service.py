@@ -7,7 +7,10 @@ import pandas as pd
 
 from .config import REFRESH_SECONDS, TRENDING_HALF_LIFE_DAYS, TRENDING_WINDOW_DAYS
 from .data import Snapshot, load_snapshot
-from .models import ContentModel, PopularityModel, RecentlyViewedModel, TrendingModel
+from .models import (
+    ALSModel, BPRModel, ContentModel, ItemCFModel, PopularityModel, RecentlyViewedModel,
+    TrendingModel,
+)
 
 
 class ModelStore:
@@ -25,7 +28,12 @@ class ModelStore:
         self.trending = TrendingModel(TRENDING_HALF_LIFE_DAYS, TRENDING_WINDOW_DAYS).fit(inter, items, now)
         self.content = ContentModel().fit(inter, snap.products, now)
         self.recent = RecentlyViewedModel().fit(inter)
+        self.itemcf = ItemCFModel().fit(inter, snap.products)
+        self.als = ALSModel().fit(inter, snap.products)
+        self.bpr = BPRModel().fit(inter, snap.products)
         self.owned = snap.open_asks.groupby("user")["item"].apply(set).to_dict()
+        self.seen = inter.groupby("user")["item"].apply(set).to_dict()
+        self.history_size = inter.groupby("user").size().to_dict()
         self.snapshot = snap
         self._fitted_at = time.time()
 
@@ -35,6 +43,12 @@ class ModelStore:
                 if time.time() - self._fitted_at > REFRESH_SECONDS:
                     self.reload()
         return self
+
+    def model(self, name: str):
+        return {
+            "content": self.content, "recent": self.recent, "trending": self.trending,
+            "popular": self.popular, "itemcf": self.itemcf, "als": self.als, "bpr": self.bpr,
+        }[name]
 
     def stats(self) -> dict:
         snap = self.snapshot

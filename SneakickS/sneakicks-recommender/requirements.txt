@@ -5,3 +5,4 @@ numpy>=2.0
 scikit-learn>=1.5
 psycopg[binary]>=3.2
 python-dotenv>=1.0
+implicit>=0.7.2

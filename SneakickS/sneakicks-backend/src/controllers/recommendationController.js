@@ -68,6 +68,52 @@ export const getSimilar = async (req, res) => {
   return respond(res, result);
 };
 
+/**
+ * GET /api/recommendations/for-you?limit=12 — "Recommended For You".
+ * Da dang nhap: mo hinh tot nhat (lan 4: WMF/ALS), bo san pham da tuong tac; user moi -> Trending.
+ * Khach hoac dich vu tat: Trending (SQL), van bo san pham user da tuong tac.
+ */
+export const getForYou = async (req, res) => {
+  const limit = parseLimit(req.query.limit, 12);
+  const userId = req.user?.id ?? null;
+
+  if (userId) {
+    const remote = await callRecommender("/recommend/user", {
+      user_id: userId, strategy: "best", exclude_seen: true, k: limit,
+    });
+    if (remote) {
+      return respond(res, {
+        items: remote.items,
+        source: "recommender",
+        model: remote.fallback_from ? `${remote.model} (${remote.fallback_from})` : remote.model,
+      });
+    }
+  }
+  const exclude = userId ? await recModel.interactedProductIds(userId) : [];
+  return respond(res, {
+    items: await recModel.trendingFallback(limit, exclude),
+    source: "fallback",
+    model: "trending-sql",
+  });
+};
+
+/** GET /api/recommendations/also-viewed/:id?limit=12 — "Customers Also Viewed" (Item-based CF). */
+export const getAlsoViewed = async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ success: false, message: "Invalid product id" });
+  }
+  if (!(await productModel.exists(id))) {
+    return res.status(404).json({ success: false, message: "Product not found" });
+  }
+  const limit = parseLimit(req.query.limit, 12);
+  const remote = await callRecommender(`/recommend/also-viewed/${id}`, { k: limit });
+  const result = remote
+    ? { items: remote.items, source: "recommender", model: remote.model }
+    : { items: await recModel.alsoViewedFallback(id, limit), source: "fallback", model: "also-viewed-sql" };
+  return respond(res, result);
+};
+
 /** GET /api/recommendations/recently-viewed?session_id=&limit=8&exclude=12 (khach hoac da dang nhap) */
 export const getRecentlyViewed = async (req, res) => {
   const userId = req.user?.id ?? null;

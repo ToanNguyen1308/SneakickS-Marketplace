@@ -33,7 +33,7 @@ app.use(express.json());
 app.get("/", (req, res) => {
   res.json({
     message: "SneakickS Backend is running",
-    version: "2.1.0 (GR2 lan 3 — recommender baselines: trending / similar / recently viewed)",
+    version: "2.2.0 (GR2 lan 4 — collaborative filtering: for you / customers also viewed)",
     endpoints: {
       products: [
         "GET    /api/products                          ?page=&limit=&brand=&category=&silhouette=&gender=&search=&sort=  (offset)",
@@ -52,6 +52,8 @@ app.get("/", (req, res) => {
         "GET    /api/recommendations/trending          ?limit=&exclude=  (recommender, SQL fallback)",
         "GET    /api/recommendations/similar/:id       ?limit=           (content-based, SQL fallback)",
         "GET    /api/recommendations/recently-viewed   ?session_id=&limit=&exclude=  (guest or auth)",
+        "GET    /api/recommendations/for-you           ?limit=           (auth: WMF/ALS; guest/new user: trending)",
+        "GET    /api/recommendations/also-viewed/:id   ?limit=           (item-based CF, SQL fallback)",
       ],
       categories: [
         "GET    /api/categories",

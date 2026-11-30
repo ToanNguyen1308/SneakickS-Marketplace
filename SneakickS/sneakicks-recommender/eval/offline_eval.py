@@ -1,12 +1,13 @@
 """
-Danh gia offline cac baseline — chia theo thoi gian (temporal split).
+Danh gia offline cac mo hinh goi y — chia theo thoi gian (temporal split).
 
   python -m eval.offline_eval                # du lieu SneakickS, test = 14 ngay cuoi, K = 10
   python -m eval.offline_eval --test-days 21 --k 20
 
-Hai kich ban:
+Ba nhom user:
   A. "Mọi sản phẩm"  : sản phẩm đã tương tác trong tập train vẫn được tính (hành vi quay lại xem/mua).
   B. "Sản phẩm mới"  : loại sản phẩm đã tương tác trong train; chỉ đo khả năng gợi ý cái MỚI.
+  C. "User mới"      : user có ít hơn `min_train` tương tác trước mốc chia (cold-start).
 
 Relevant cua 1 user = cac san pham co tuong tac trong giai doan test voi trong so >= 1
 (xem >= 3 giay, theo doi, dat Bid, mua). Do do binary, NDCG theo IT4613 L07.2.
@@ -20,7 +21,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from app.models import ContentModel, PopularityModel, RandomModel, RecentlyViewedModel, TrendingModel
+from app.models import (
+    ALSModel, BPRModel, ContentModel, ItemCFModel, PopularityModel, RandomModel,
+    RecentlyViewedModel, TrendingModel,
+)
 from eval.datasets import load_sneakicks
 
 REPORT_DIR = Path(__file__).resolve().parent.parent / "reports"
@@ -29,6 +33,24 @@ REPORT_DIR = Path(__file__).resolve().parent.parent / "reports"
 def temporal_split(inter: pd.DataFrame, test_days: int):
     cutoff = inter["ts"].max() - pd.Timedelta(days=test_days)
     return inter[inter["ts"] < cutoff], inter[inter["ts"] >= cutoff], cutoff
+
+
+def evaluation_sets(train: pd.DataFrame, test: pd.DataFrame, min_train: int = 3) -> dict:
+    """Tap user va dap an (relevant) cho 3 nhom A, B, C. Chi tinh user da dang nhap."""
+    registered = lambda df: df[df["user"].str.startswith("u")]
+    train_counts = registered(train).groupby("user").size()
+    seen = registered(train).groupby("user")["item"].apply(set).to_dict()
+    test_pos = registered(test)[registered(test)["w"] >= 1.0]
+    relevant = test_pos.groupby("user")["item"].apply(set).to_dict()
+    warm = [u for u in relevant if train_counts.get(u, 0) >= min_train]
+    cold = [u for u in relevant if train_counts.get(u, 0) < min_train]
+    relevant_new = {u: relevant[u] - seen.get(u, set()) for u in warm}
+    return {
+        "seen": seen,
+        "A": (warm, relevant, False),
+        "B": ([u for u in warm if relevant_new[u]], relevant_new, True),
+        "C": (cold, relevant, False),
+    }
 
 
 def user_metrics(recs: list[int], relevant: set[int], k: int) -> dict:
@@ -56,6 +78,17 @@ def evaluate(model, users, relevant, seen, k, exclude_seen, n_items) -> dict:
     return out
 
 
+def evaluate_groups(model, sets: dict, k: int, n_items: int, groups=("A", "B", "C")) -> dict:
+    out = {}
+    for g in groups:
+        users, relevant, exclude_seen = sets[g]
+        if g == "B" and isinstance(model, RecentlyViewedModel):
+            out[g] = None
+            continue
+        out[g] = evaluate(model, users, relevant, sets["seen"], k, exclude_seen, n_items)
+    return out
+
+
 def build_models(train: pd.DataFrame, products: pd.DataFrame, cutoff):
     items = products["id"].to_numpy()
     return [
@@ -64,6 +97,9 @@ def build_models(train: pd.DataFrame, products: pd.DataFrame, cutoff):
         ("Trending (half-life 7 ngày)", TrendingModel(7, 30).fit(train, items, cutoff)),
         ("Content-based (TF-IDF)", ContentModel().fit(train, products, cutoff)),
         ("Recently Viewed", RecentlyViewedModel().fit(train)),
+        ("Item-based CF", ItemCFModel().fit(train, products)),
+        ("WMF/ALS", ALSModel().fit(train, products)),
+        ("BPR", BPRModel().fit(train, products)),
     ]
 
 
@@ -77,31 +113,20 @@ def main():
 
     inter, products = load_sneakicks()
     train, test, cutoff = temporal_split(inter, args.test_days)
-
-    registered = lambda df: df[df["user"].str.startswith("u")]
-    train_counts = registered(train).groupby("user").size()
-    seen = registered(train).groupby("user")["item"].apply(set).to_dict()
-    test_pos = registered(test)[registered(test)["w"] >= 1.0]
-    relevant_all = test_pos.groupby("user")["item"].apply(set).to_dict()
-    eligible = [u for u in relevant_all if train_counts.get(u, 0) >= args.min_train]
-    relevant_new = {u: relevant_all[u] - seen.get(u, set()) for u in eligible}
-    eligible_new = [u for u in eligible if relevant_new[u]]
+    sets = evaluation_sets(train, test, args.min_train)
 
     n_items = len(products)
     n_users = inter.loc[inter["user"].str.startswith("u"), "user"].nunique()
     density = len(inter.drop_duplicates(["user", "item"])) / (inter["user"].nunique() * n_items)
+    sizes = {g: len(sets[g][0]) for g in ("A", "B", "C")}
 
     print(f"Dữ liệu: {len(inter):,} tương tác | {n_users:,} user đăng nhập | {n_items} sản phẩm | mật độ {density:.2%}")
     print(f"Mốc chia: {cutoff:%d/%m/%Y %H:%M} | train {len(train):,} | test {len(test):,}")
-    print(f"User đánh giá: A = {len(eligible)} | B = {len(eligible_new)} (K = {k})\n")
+    print(f"User đánh giá: A = {sizes['A']} | B = {sizes['B']} | C = {sizes['C']} (K = {k})\n")
 
     results = []
     for name, model in build_models(train, products, cutoff):
-        a = evaluate(model, eligible, relevant_all, seen, k, False, n_items)
-        b = None
-        if not isinstance(model, RecentlyViewedModel):
-            b = evaluate(model, eligible_new, relevant_new, seen, k, True, n_items)
-        results.append({"model": name, "A": a, "B": b})
+        results.append({"model": name, **evaluate_groups(model, sets, k, n_items)})
 
     def table(key: str, title: str) -> str:
         lines = [f"**{title}**", "",
@@ -120,10 +145,11 @@ def main():
 
     report = "\n\n".join([
         f"Dữ liệu: {len(inter):,} tương tác, {n_users:,} user đăng nhập, {n_items} sản phẩm, mật độ {density:.2%}. "
-        f"Mốc chia {cutoff:%d/%m/%Y}, test = {args.test_days} ngày cuối; "
-        f"{len(eligible)} user (kịch bản A), {len(eligible_new)} user (kịch bản B).",
+        f"Test = {args.test_days} ngày cuối; {sizes['A']} user (A), {sizes['B']} user (B), "
+        f"{sizes['C']} user mới (C).",
         table("A", "Kịch bản A — mọi sản phẩm"),
         table("B", "Kịch bản B — chỉ sản phẩm mới"),
+        table("C", f"Nhóm C — user mới (ít hơn {args.min_train} tương tác trước mốc chia)"),
     ])
     print(report)
 
@@ -131,9 +157,8 @@ def main():
     stamp = datetime.now().strftime("%Y%m%d")
     (REPORT_DIR / f"offline_eval_{stamp}.md").write_text(report + "\n", encoding="utf-8")
     (REPORT_DIR / f"offline_eval_{stamp}.json").write_text(
-        json.dumps({"k": k, "test_days": args.test_days, "cutoff": str(cutoff),
-                    "users_A": len(eligible), "users_B": len(eligible_new), "results": results},
-                   ensure_ascii=False, indent=2),
+        json.dumps({"k": k, "test_days": args.test_days, "cutoff": str(cutoff), "users": sizes,
+                    "results": results}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
 

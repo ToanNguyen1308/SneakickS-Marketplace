@@ -77,7 +77,7 @@ const ProductCard = ({ product, followed = false, onToggleFollow, source, recReq
             : `Retail ${formatMoney(product.price, 0)}`}
       </div>
       {reason && (
-        <div className="text-[11px] text-brand-700 mt-1 truncate" title={reason}>
+        <div className="text-[11px] text-brand-700 mt-1 line-clamp-2 min-h-[2rem]" title={reason}>
           {reason}
         </div>
       )}

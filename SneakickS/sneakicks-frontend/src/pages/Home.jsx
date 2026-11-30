@@ -10,7 +10,7 @@ const loadRecentlyViewed = async () => {
 };
 
 const Home = () => {
-  const { user } = useAuth();
+  const { user, isAuthenticated, isAdmin } = useAuth();
 
   return (
     <div className="space-y-8">
@@ -23,6 +23,17 @@ const Home = () => {
           before it ships.
         </p>
       </div>
+
+      {isAuthenticated && !isAdmin && (
+        <RecRow
+          title="Recommended for you"
+          subtitle="Picked from what you and similar shoppers viewed, followed and bought"
+          source="rec_for_you"
+          load={() => recApi.getForYou({ limit: 12 })}
+          deps={[user?.id]}
+          showReason
+        />
+      )}
 
       <RecRow
         title="Trending now"

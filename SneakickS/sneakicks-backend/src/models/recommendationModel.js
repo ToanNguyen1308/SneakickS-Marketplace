@@ -55,6 +55,45 @@ export const similarFallback = async (productId, limit) => {
 };
 
 /**
+ * Du phong cho "Customers also viewed": dem so nguoi (user hoac phien khach) da xem
+ * ca san pham dang xet lan san pham khac — dang don gian cua Item-based CF.
+ */
+export const alsoViewedFallback = async (productId, limit) => {
+  const { rows } = await query(
+    `WITH viewers AS (
+        SELECT DISTINCT COALESCE(user_id::text, session_id) AS who
+          FROM user_events
+         WHERE event_type = 'view' AND product_id = $1
+     )
+     SELECT e.product_id,
+            COUNT(DISTINCT COALESCE(e.user_id::text, e.session_id))::float AS score,
+            'Customers also viewed' AS reason
+       FROM user_events e
+       JOIN viewers v ON v.who = COALESCE(e.user_id::text, e.session_id)
+      WHERE e.event_type = 'view' AND e.product_id IS NOT NULL AND e.product_id <> $1
+      GROUP BY e.product_id
+      ORDER BY score DESC, e.product_id ASC
+      LIMIT $2`,
+    [productId, limit]
+  );
+  return rows;
+};
+
+/** San pham user da xem / theo doi / dat Bid / mua / dang ban — loai khoi "Recommended For You". */
+export const interactedProductIds = async (userId) => {
+  const { rows } = await query(
+    `SELECT product_id FROM user_events
+      WHERE user_id = $1 AND event_type = 'view' AND product_id IS NOT NULL
+     UNION SELECT product_id FROM follows WHERE user_id = $1
+     UNION SELECT product_id FROM bids WHERE buyer_id = $1
+     UNION SELECT product_id FROM transactions WHERE buyer_id = $1
+     UNION SELECT product_id FROM asks WHERE seller_id = $1 AND status = 'active'`,
+    [userId]
+  );
+  return rows.map((r) => r.product_id);
+};
+
+/**
  * Recently Viewed doc truc tiep tu user_events (can du lieu moi nhat, khong qua cache cua mo hinh).
  * Nguoi da dang nhap: theo user_id; khach: theo session_id.
  */

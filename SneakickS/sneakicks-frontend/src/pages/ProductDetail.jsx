@@ -351,6 +351,15 @@ const ProductDetail = () => {
       />
 
       <RecRow
+        title="Customers also viewed"
+        subtitle="Shoppers who viewed this item also looked at"
+        source="rec_also_viewed"
+        load={() => recApi.getAlsoViewed(id, { limit: 12 })}
+        deps={[id]}
+        hideWhenEmpty
+      />
+
+      <RecRow
         title="Recently viewed"
         source="rec_recent"
         load={async () => {

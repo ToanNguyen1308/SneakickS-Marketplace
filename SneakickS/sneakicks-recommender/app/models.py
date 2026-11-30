@@ -1,21 +1,34 @@
 """
-Cac baseline goi y — GR2 lan 3 (chua co loc cong tac / AI, de lan 4).
+Cac mo hinh goi y.
 
+Baseline (GR2 lan 3):
   RandomModel          : ngau nhien (moc duoi khi danh gia)
   PopularityModel      : tong trong so tuong tac toan thoi gian
   TrendingModel        : tong trong so co giam dan theo thoi gian (half-life)
   ContentModel         : TF-IDF tren thuoc tinh san pham + cosine kNN; ho so user = trung binh
                          co trong so cac san pham da tuong tac (IT4613 L04)
   RecentlyViewedModel  : cac san pham xem gan nhat
+
+Loc cong tac (GR2 lan 4) — chi dung hanh vi, khong dung thong tin san pham:
+  ItemCFModel          : cosine giua cac cot san pham, giu top-N lang gieng (IT4613 L02)
+  ALSModel             : WMF giai bang ALS, do tin cay c = 1 + alpha * w (IT4613 L03, Hu et al. 2008)
+  BPRModel             : Bayesian Personalized Ranking (IT4613 L03, Rendle et al. 2009)
 """
 import math
 import re
+import warnings
 import zlib
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+from scipy.sparse import csr_matrix
 from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.preprocessing import normalize
+from threadpoolctl import threadpool_limits
+
+# implicit kiem tra bien moi truong OPENBLAS_NUM_THREADS; luong BLAS da duoc gioi han bang threadpool_limits.
+warnings.filterwarnings("ignore", message="OpenBLAS is configured")
 
 DAY = pd.Timedelta(days=1)
 
@@ -172,3 +185,146 @@ class RecentlyViewedModel:
         ex = set(exclude)
         seq = [i for i in self.by_user.get(user, []) if i not in ex][:k]
         return [Rec(int(i), float(len(seq) - n), "Recently viewed") for n, i in enumerate(seq)]
+
+
+class UserItemMatrix:
+    """Ma tran user x san pham; o (u, i) = log(1 + tong trong so tuong tac cua u voi i).
+
+    log nen bot user xem lap lai mot san pham hang chuc lan, de khong lan at tin hieu mua/Bid.
+    """
+
+    def __init__(self, interactions: pd.DataFrame, products: pd.DataFrame):
+        self.products = products.reset_index(drop=True)
+        self.items = self.products["id"].to_numpy()
+        self.index = {int(i): n for n, i in enumerate(self.items)}
+        inter = interactions[interactions["item"].isin(self.index)]
+        agg = inter.groupby(["user", "item"])["w"].sum().reset_index()
+        self.users = agg["user"].unique()
+        self.uindex = {u: n for n, u in enumerate(self.users)}
+        self.R = csr_matrix(
+            (np.log1p(agg["w"].to_numpy(float)),
+             (agg["user"].map(self.uindex).to_numpy(), agg["item"].map(self.index).to_numpy())),
+            shape=(len(self.users), len(self.items)),
+        )
+
+    def history(self, user):
+        u = self.uindex.get(user)
+        if u is None:
+            return None
+        row = self.R[u]
+        return (row.indices, row.data) if row.nnz else None
+
+    def name(self, idx: int) -> str:
+        return self.products.iloc[idx]["name"]
+
+
+class ItemCFModel:
+    name = "itemcf"
+
+    def __init__(self, neighbors: int = 50):
+        self.neighbors = neighbors
+
+    def fit(self, interactions: pd.DataFrame, products: pd.DataFrame, now=None):
+        self.m = UserItemMatrix(interactions, products)
+        self.items, self.index = self.m.items, self.m.index
+        cols = normalize(self.m.R.tocsc(), norm="l2", axis=0)
+        sim = (cols.T @ cols).toarray()
+        np.fill_diagonal(sim, 0.0)
+        if self.neighbors < sim.shape[1]:
+            drop = np.argpartition(-sim, self.neighbors, axis=1)[:, self.neighbors:]
+            np.put_along_axis(sim, drop, 0.0, axis=1)
+        self.sim = sim  # dong j = top-N lang gieng cua san pham j
+        return self
+
+    def similar(self, item_id: int, k=10, exclude=()) -> list[Rec]:
+        base = self.index.get(int(item_id))
+        if base is None:
+            return []
+        ex = set(exclude) | {int(item_id)}
+        recs = _top_k(self.items, self.sim[base], k, ex, "Customers also viewed")
+        return [r for r in recs if r.score > 0]
+
+    def recommend(self, user, k=10, exclude=()) -> list[Rec]:
+        hist = self.m.history(user)
+        if hist is None:
+            return []
+        rows, weights = hist
+        scores = weights @ self.sim[rows]
+        seen = set(rows.tolist())
+
+        def reason(idx):
+            if idx in seen:
+                return "You viewed this before"
+            return f"Because you viewed {self.m.name(rows[int(np.argmax(self.sim[rows, idx]))])}"
+
+        return [r for r in _top_k(self.items, scores, k, set(exclude), reason) if r.score > 0]
+
+
+class _FactorModel:
+    """Phan chung cua ALS va BPR: diem = vector user . vector san pham."""
+
+    def _set_factors(self, user_factors, item_factors):
+        self.user_f = np.asarray(user_factors, dtype=float)
+        self.item_f = np.asarray(item_factors, dtype=float)
+        norms = np.linalg.norm(self.item_f, axis=1, keepdims=True)
+        self.item_unit = self.item_f / np.where(norms == 0, 1, norms)
+
+    def recommend(self, user, k=10, exclude=()) -> list[Rec]:
+        u = self.m.uindex.get(user)
+        hist = self.m.history(user)
+        if u is None or hist is None:
+            return []
+        rows, weights = hist
+        scores = self.item_f @ self.user_f[u]
+        seen = set(rows.tolist())
+
+        def reason(idx):
+            if idx in seen:
+                return "You viewed this before"
+            closeness = self.item_unit[rows] @ self.item_unit[idx]
+            return f"Because you viewed {self.m.name(rows[int(np.argmax(closeness))])}"
+
+        return _top_k(self.items, scores, k, set(exclude), reason)
+
+
+class ALSModel(_FactorModel):
+    name = "als"
+
+    # Mac dinh = cau hinh tot nhat tren tap kiem dinh (python -m eval.tune).
+    def __init__(self, factors=8, regularization=5.0, alpha=0.5, iterations=15, seed=7):
+        self.params = dict(factors=factors, regularization=regularization, alpha=alpha,
+                           iterations=iterations)
+        self.seed = seed
+
+    def fit(self, interactions: pd.DataFrame, products: pd.DataFrame, now=None):
+        from implicit.als import AlternatingLeastSquares
+
+        self.m = UserItemMatrix(interactions, products)
+        self.items = self.m.items
+        model = AlternatingLeastSquares(**self.params, random_state=self.seed, num_threads=1,
+                                        calculate_training_loss=False)
+        with threadpool_limits(1, "blas"):
+            model.fit(self.m.R.astype(np.float32), show_progress=False)
+        self._set_factors(model.user_factors, model.item_factors)
+        return self
+
+
+class BPRModel(_FactorModel):
+    name = "bpr"
+
+    # Mac dinh = cau hinh tot nhat tren tap kiem dinh (python -m eval.tune).
+    def __init__(self, factors=16, learning_rate=0.005, regularization=0.001, iterations=100, seed=7):
+        self.params = dict(factors=factors, learning_rate=learning_rate,
+                           regularization=regularization, iterations=iterations)
+        self.seed = seed
+
+    def fit(self, interactions: pd.DataFrame, products: pd.DataFrame, now=None):
+        from implicit.bpr import BayesianPersonalizedRanking
+
+        self.m = UserItemMatrix(interactions, products)
+        self.items = self.m.items
+        model = BayesianPersonalizedRanking(**self.params, random_state=self.seed, num_threads=1)
+        with threadpool_limits(1, "blas"):
+            model.fit(self.m.R.astype(np.float32), show_progress=False)
+        self._set_factors(model.user_factors, model.item_factors)
+        return self
