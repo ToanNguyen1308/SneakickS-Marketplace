@@ -100,6 +100,12 @@ class TrendingModel:
     def recommend(self, user=None, k=10, exclude=()):
         return _top_k(self.items, self.scores, k, set(exclude), "Trending now")
 
+    def score_vector(self, user=None):
+        return self.scores
+
+    def explain(self, user, idx) -> str:
+        return "Trending now"
+
 
 def _slug(text) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(text or "").lower()).strip("_")
@@ -159,17 +165,22 @@ class ContentModel:
         ex = set(exclude) | {int(item_id)}
         return _top_k(self.items, self.sim[base], k, ex, lambda idx: self._reason_similar(base, idx))
 
-    def recommend(self, user, k=10, exclude=()) -> list[Rec]:
+    def score_vector(self, user):
         if user not in self.history:
-            return []
+            return None
         rows, weights = self.history[user]
-        scores = self.sim[:, rows] @ weights
+        return self.sim[:, rows] @ weights
 
-        def reason(idx):
-            j = rows[int(np.argmax(self.sim[idx, rows] * weights))]
-            return f"Because you viewed {self.products.iloc[j]['name']}"
+    def explain(self, user, idx) -> str:
+        rows, weights = self.history[user]
+        j = rows[int(np.argmax(self.sim[idx, rows] * weights))]
+        return f"Because you viewed {self.products.iloc[j]['name']}"
 
-        return _top_k(self.items, scores, k, set(exclude), reason)
+    def recommend(self, user, k=10, exclude=()) -> list[Rec]:
+        scores = self.score_vector(user)
+        if scores is None:
+            return []
+        return _top_k(self.items, scores, k, set(exclude), lambda idx: self.explain(user, idx))
 
 
 class RecentlyViewedModel:
@@ -269,22 +280,24 @@ class _FactorModel:
         norms = np.linalg.norm(self.item_f, axis=1, keepdims=True)
         self.item_unit = self.item_f / np.where(norms == 0, 1, norms)
 
-    def recommend(self, user, k=10, exclude=()) -> list[Rec]:
+    def score_vector(self, user):
         u = self.m.uindex.get(user)
-        hist = self.m.history(user)
-        if u is None or hist is None:
+        if u is None or self.m.history(user) is None:
+            return None
+        return self.item_f @ self.user_f[u]
+
+    def explain(self, user, idx) -> str:
+        rows, _weights = self.m.history(user)
+        if idx in set(rows.tolist()):
+            return "You viewed this before"
+        closeness = self.item_unit[rows] @ self.item_unit[idx]
+        return f"Because you viewed {self.m.name(rows[int(np.argmax(closeness))])}"
+
+    def recommend(self, user, k=10, exclude=()) -> list[Rec]:
+        scores = self.score_vector(user)
+        if scores is None:
             return []
-        rows, weights = hist
-        scores = self.item_f @ self.user_f[u]
-        seen = set(rows.tolist())
-
-        def reason(idx):
-            if idx in seen:
-                return "You viewed this before"
-            closeness = self.item_unit[rows] @ self.item_unit[idx]
-            return f"Because you viewed {self.m.name(rows[int(np.argmax(closeness))])}"
-
-        return _top_k(self.items, scores, k, set(exclude), reason)
+        return _top_k(self.items, scores, k, set(exclude), lambda idx: self.explain(user, idx))
 
 
 class ALSModel(_FactorModel):
@@ -328,3 +341,85 @@ class BPRModel(_FactorModel):
             model.fit(self.m.R.astype(np.float32), show_progress=False)
         self._set_factors(model.user_factors, model.item_factors)
         return self
+
+
+def _minmax(s: np.ndarray) -> np.ndarray:
+    lo, hi = float(s.min()), float(s.max())
+    return (s - lo) / (hi - lo) if hi > lo else np.zeros_like(s, dtype=float)
+
+
+class PreferenceModel:
+    """Goi y cho user moi tu so thich khai bao (hang, ngan sach) — gom mot phan Trending.
+
+    diem = (0.7 * trung_hang + 0.3 * trending chuan hoa) * muc_vua_ngan_sach
+    """
+
+    name = "preference"
+
+    def __init__(self, brand_weight: float = 0.7):
+        self.brand_weight = brand_weight
+
+    def fit(self, preferences: dict, products: pd.DataFrame, trending: "TrendingModel"):
+        self.prefs = preferences
+        self.products = products.reset_index(drop=True)
+        self.items = self.products["id"].to_numpy()
+        self.brands = self.products["brand"].to_numpy()
+        self.retail = self.products["retail_price"].to_numpy(float)
+        self.trend = _minmax(trending.score_vector())
+        return self
+
+    def score_vector(self, user):
+        p = self.prefs.get(user)
+        if not p or not (p["brands"] or p["budget"]):
+            return None
+        liked = np.isin(self.brands, p["brands"]).astype(float) if p["brands"] else np.zeros(len(self.items))
+        score = self.brand_weight * liked + (1 - self.brand_weight) * self.trend
+        if p["budget"]:
+            b = p["budget"]
+            score = score * np.where(self.retail <= b, 1.0, np.exp(-(self.retail - b) / (0.35 * b)))
+        return score
+
+    def explain(self, user, idx) -> str:
+        brand = self.brands[idx]
+        return f"Because you like {brand}" if brand in self.prefs[user]["brands"] else "Trending now"
+
+    def recommend(self, user, k=10, exclude=()) -> list[Rec]:
+        scores = self.score_vector(user)
+        if scores is None:
+            return []
+        return _top_k(self.items, scores, k, set(exclude), lambda idx: self.explain(user, idx))
+
+
+class HybridModel:
+    """Weighted hybrid (IT4613 L06): diem = sum(beta_k * diem_k chuan hoa ve [0, 1]).
+
+    Cac mo hinh thanh phan da fit tren cung catalog (cung thu tu san pham theo id) va co
+    score_vector / explain. Thanh phan khong co diem cho user (vd. user moi) duoc bo qua.
+    Ly do goi y lay tu thanh phan dong gop nhieu nhat cho san pham do.
+    """
+
+    name = "hybrid"
+
+    def __init__(self, parts: dict, betas: dict):
+        self.parts = parts
+        self.betas = {name: b for name, b in betas.items() if b > 0}
+        self.items = next(iter(parts.values())).items
+
+    def recommend(self, user, k=10, exclude=()) -> list[Rec]:
+        contribs = {}
+        for name, beta in self.betas.items():
+            s = self.parts[name].score_vector(user)
+            if s is None:
+                continue
+            lo, hi = float(s.min()), float(s.max())
+            if hi > lo:
+                contribs[name] = beta * (s - lo) / (hi - lo)
+        if not contribs:
+            return []
+        names = list(contribs)
+        stack = np.vstack([contribs[n] for n in names])
+
+        def reason(idx):
+            return self.parts[names[int(np.argmax(stack[:, idx]))]].explain(user, idx)
+
+        return _top_k(self.items, stack.sum(axis=0), k, set(exclude), reason)

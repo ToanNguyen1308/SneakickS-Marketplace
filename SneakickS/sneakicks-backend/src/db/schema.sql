@@ -7,6 +7,7 @@
 -- =====================================================================
 
 -- Drop in reverse dependency order so this script can be re-run safely.
+DROP TABLE IF EXISTS user_preferences   CASCADE;
 DROP TABLE IF EXISTS user_events        CASCADE;
 DROP TABLE IF EXISTS notifications      CASCADE;
 DROP TABLE IF EXISTS order_status_logs CASCADE;
@@ -240,3 +241,17 @@ CREATE TABLE user_events (
 CREATE INDEX idx_user_events_user    ON user_events(user_id, created_at DESC);
 CREATE INDEX idx_user_events_session ON user_events(session_id, created_at DESC);
 CREATE INDEX idx_user_events_product ON user_events(product_id, event_type, created_at DESC);
+
+-- =====================================================================
+-- 13. user_preferences  (GR2 lan 5 — so thich khai bao khi dang ky)
+--   Dung cho user moi chua co lich su (cold-start) va de loc goi y theo
+--   size / ngan sach. Trung DDL voi src/db/migrate-lan5.js.
+-- =====================================================================
+CREATE TABLE user_preferences (
+    user_id      INT           PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    brands       TEXT[]        NOT NULL DEFAULT '{}',
+    shoe_size    VARCHAR(10),
+    apparel_size VARCHAR(10),
+    budget_max   DECIMAL(10,2) CHECK (budget_max IS NULL OR budget_max > 0),
+    updated_at   TIMESTAMP     NOT NULL DEFAULT NOW()
+);

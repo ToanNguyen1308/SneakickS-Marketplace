@@ -23,7 +23,7 @@ const Register = () => {
     }
     try {
       await register(form);
-      navigate("/", { replace: true });
+      navigate("/onboarding", { replace: true, state: { welcome: true } });
     } catch (err) {
       setError(err?.response?.data?.message || err.message);
     }

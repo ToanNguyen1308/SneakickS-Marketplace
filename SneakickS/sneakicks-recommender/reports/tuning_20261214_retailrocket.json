@@ -1,0 +1,266 @@
+{
+  "als": [
+    {
+      "params": {
+        "factors": 64,
+        "regularization": 1.0,
+        "alpha": 40.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.3533907411791796,
+      "ndcg_B": 0.10519730311971043
+    },
+    {
+      "params": {
+        "factors": 64,
+        "regularization": 0.1,
+        "alpha": 40.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.3566550756277708,
+      "ndcg_B": 0.1023232920317537
+    },
+    {
+      "params": {
+        "factors": 64,
+        "regularization": 10.0,
+        "alpha": 40.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.34410632170778266,
+      "ndcg_B": 0.10093456225739852
+    },
+    {
+      "params": {
+        "factors": 64,
+        "regularization": 0.1,
+        "alpha": 10.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.26806470685740674,
+      "ndcg_B": 0.08924312196421562
+    },
+    {
+      "params": {
+        "factors": 64,
+        "regularization": 10.0,
+        "alpha": 10.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.25824168370381034,
+      "ndcg_B": 0.08880374587726009
+    },
+    {
+      "params": {
+        "factors": 64,
+        "regularization": 1.0,
+        "alpha": 10.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.2669823106399095,
+      "ndcg_B": 0.08816502715496892
+    },
+    {
+      "params": {
+        "factors": 64,
+        "regularization": 0.1,
+        "alpha": 1.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.20825433762500678,
+      "ndcg_B": 0.07430812258351067
+    },
+    {
+      "params": {
+        "factors": 64,
+        "regularization": 1.0,
+        "alpha": 1.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.2080272404574936,
+      "ndcg_B": 0.07344463463481475
+    },
+    {
+      "params": {
+        "factors": 16,
+        "regularization": 0.1,
+        "alpha": 40.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.14946341268191546,
+      "ndcg_B": 0.07027801423994688
+    },
+    {
+      "params": {
+        "factors": 16,
+        "regularization": 1.0,
+        "alpha": 40.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.14822250145434027,
+      "ndcg_B": 0.06949682441637144
+    },
+    {
+      "params": {
+        "factors": 16,
+        "regularization": 10.0,
+        "alpha": 40.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.14085605668521103,
+      "ndcg_B": 0.06760841602506122
+    },
+    {
+      "params": {
+        "factors": 64,
+        "regularization": 10.0,
+        "alpha": 1.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.19484751868329078,
+      "ndcg_B": 0.06744598422245232
+    },
+    {
+      "params": {
+        "factors": 16,
+        "regularization": 1.0,
+        "alpha": 10.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.11506685390146106,
+      "ndcg_B": 0.06462216343584767
+    },
+    {
+      "params": {
+        "factors": 16,
+        "regularization": 10.0,
+        "alpha": 10.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.11639544061891197,
+      "ndcg_B": 0.06461136553944935
+    },
+    {
+      "params": {
+        "factors": 16,
+        "regularization": 0.1,
+        "alpha": 10.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.11348386437459497,
+      "ndcg_B": 0.06357690632579353
+    },
+    {
+      "params": {
+        "factors": 16,
+        "regularization": 1.0,
+        "alpha": 1.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.09545372855819556,
+      "ndcg_B": 0.052398277683882596
+    },
+    {
+      "params": {
+        "factors": 16,
+        "regularization": 0.1,
+        "alpha": 1.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.09364483899714929,
+      "ndcg_B": 0.05082176969648674
+    },
+    {
+      "params": {
+        "factors": 16,
+        "regularization": 10.0,
+        "alpha": 1.0,
+        "iterations": 15
+      },
+      "ndcg_A": 0.09883493941098265,
+      "ndcg_B": 0.0504975811101113
+    }
+  ],
+  "bpr": [
+    {
+      "params": {
+        "factors": 64,
+        "learning_rate": 0.05,
+        "regularization": 0.001,
+        "iterations": 100
+      },
+      "ndcg_A": 0.39944090933818066,
+      "ndcg_B": 0.0780658315257761
+    },
+    {
+      "params": {
+        "factors": 64,
+        "learning_rate": 0.05,
+        "regularization": 0.01,
+        "iterations": 100
+      },
+      "ndcg_A": 0.41159998192193314,
+      "ndcg_B": 0.07619381632124213
+    },
+    {
+      "params": {
+        "factors": 32,
+        "learning_rate": 0.05,
+        "regularization": 0.01,
+        "iterations": 100
+      },
+      "ndcg_A": 0.3896758646990664,
+      "ndcg_B": 0.06555304922103175
+    },
+    {
+      "params": {
+        "factors": 32,
+        "learning_rate": 0.01,
+        "regularization": 0.001,
+        "iterations": 100
+      },
+      "ndcg_A": 0.16988503602142688,
+      "ndcg_B": 0.06455930475036578
+    },
+    {
+      "params": {
+        "factors": 32,
+        "learning_rate": 0.05,
+        "regularization": 0.001,
+        "iterations": 100
+      },
+      "ndcg_A": 0.38188485334929645,
+      "ndcg_B": 0.06379493114863875
+    },
+    {
+      "params": {
+        "factors": 64,
+        "learning_rate": 0.01,
+        "regularization": 0.001,
+        "iterations": 100
+      },
+      "ndcg_A": 0.15738603276024063,
+      "ndcg_B": 0.060286119520193145
+    },
+    {
+      "params": {
+        "factors": 32,
+        "learning_rate": 0.01,
+        "regularization": 0.01,
+        "iterations": 100
+      },
+      "ndcg_A": 0.14102590414912317,
+      "ndcg_B": 0.05687635592249864
+    },
+    {
+      "params": {
+        "factors": 64,
+        "learning_rate": 0.01,
+        "regularization": 0.01,
+        "iterations": 100
+      },
+      "ndcg_A": 0.12943058374985206,
+      "ndcg_B": 0.05212220080372226
+    }
+  ]
+}

@@ -10,6 +10,7 @@ import MyBids from "./pages/MyBids.jsx";
 import MyAsks from "./pages/MyAsks.jsx";
 import MyOrders from "./pages/MyOrders.jsx";
 import Wishlist from "./pages/Wishlist.jsx";
+import Onboarding from "./pages/Onboarding.jsx";
 import AdminVerifications from "./pages/AdminVerifications.jsx";
 import NotFound from "./pages/NotFound.jsx";
 
@@ -51,6 +52,14 @@ const App = () => (
           element={
             <ProtectedRoute>
               <Wishlist />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/onboarding"
+          element={
+            <ProtectedRoute>
+              <Onboarding />
             </ProtectedRoute>
           }
         />

@@ -125,6 +125,9 @@ const Navbar = () => {
           <NavLink to="/me/wishlist" className={navItemClass} onClick={() => setMobileOpen(false)}>
             Wishlist
           </NavLink>
+          <NavLink to="/onboarding" className={navItemClass} onClick={() => setMobileOpen(false)}>
+            Preferences
+          </NavLink>
         </>
       )}
       {isAdmin && (

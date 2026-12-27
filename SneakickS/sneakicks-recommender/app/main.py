@@ -10,12 +10,16 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Query
 
 from .config import FOR_YOU_MODEL, MIN_HISTORY
+from .constraints import apply_constraints
 from .models import Rec
 from .service import ModelStore
 
 store = ModelStore()
 
-Strategy = Literal["best", "content", "recent", "trending", "popular", "itemcf", "als", "bpr"]
+Strategy = Literal[
+    "best", "content", "recent", "trending", "popular", "itemcf", "als", "bpr", "hybrid", "preference",
+]
+CANDIDATE_POOL = 80  # lay nhieu ung vien de con du sau khi loc size / ngan sach
 
 
 @asynccontextmanager
@@ -106,10 +110,17 @@ def for_user(
     strategy: Strategy = "best",
     exclude_seen: bool = False,
     exclude: str | None = None,
+    brands: str | None = None,
+    shoe_size: str | None = None,
+    apparel_size: str | None = None,
+    budget: float | None = None,
 ):
     """
-    strategy=best: mo hinh cua "Recommended For You" (REC_FOR_YOU_MODEL); user co it hon
-    REC_MIN_HISTORY tuong tac thi chuyen sang Trending (switching cho cold-start).
+    strategy=best — khoi "Recommended For You" (switching theo luong lich su, IT4613 L06):
+      * it hon REC_MIN_HISTORY tuong tac va da khai so thich -> PreferenceModel
+      * chua co tuong tac nao va chua khai so thich          -> Trending
+      * con lai                                               -> REC_FOR_YOU_MODEL (hybrid)
+    Sau do loc "mua duoc ngay": con Ask dung size, trong ngan sach (noi dan neu thieu).
     exclude_seen=true: bo cac san pham user da tuong tac (khoi Recently Viewed lo phan do).
     """
     if user_id is None and not session_id:
@@ -119,11 +130,30 @@ def for_user(
     ex = _exclude(exclude) | s.owned.get(key, set())
     if exclude_seen:
         ex |= s.seen.get(key, set())
+    if any(v is not None for v in (brands, shoe_size, apparel_size, budget)):
+        # Node gui kem so thich moi nhat tu DB -> khong phai doi lan nap lai 5 phut.
+        s.snapshot.preferences[key] = {
+            "brands": [b for b in (brands or "").split(",") if b],
+            "shoe_size": shoe_size, "apparel_size": apparel_size, "budget": budget,
+        }
 
-    name = FOR_YOU_MODEL if strategy == "best" else strategy
-    if strategy == "best" and s.history_size.get(key, 0) < MIN_HISTORY:
-        return _payload("trending", s.trending.recommend(k=k, exclude=ex), fallback_from="cold_start")
+    if strategy == "best":
+        history = s.history_size.get(key, 0)
+        has_prefs = s.preference.score_vector(key) is not None
+        if history < MIN_HISTORY and has_prefs:
+            name, extra = "preference", {"fallback_from": "cold_start"}
+        elif history == 0:
+            name, extra = "trending", {"fallback_from": "cold_start"}
+        else:
+            name, extra = FOR_YOU_MODEL, {}
+        pool = s.model(name).recommend(key, k=CANDIDATE_POOL, exclude=ex)
+        if len(pool) < CANDIDATE_POOL and name != "trending":
+            pool += s.trending.recommend(k=CANDIDATE_POOL - len(pool), exclude=ex | {r.item for r in pool})
+        cons = s.constraints_for(key)
+        recs = apply_constraints(pool, k, cons, s.market)
+        return _payload(name, recs, **extra, constraints=cons.__dict__ if cons.active else None)
 
+    name = strategy
     recs = s.model(name).recommend(key, k=k, exclude=ex)
     if len(recs) < k and name not in ("trending", "popular"):
         have = ex | {r.item for r in recs}

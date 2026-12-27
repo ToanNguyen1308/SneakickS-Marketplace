@@ -5,11 +5,12 @@ from datetime import datetime
 
 import pandas as pd
 
-from .config import REFRESH_SECONDS, TRENDING_HALF_LIFE_DAYS, TRENDING_WINDOW_DAYS
+from .config import HYBRID_BETAS, REFRESH_SECONDS, TRENDING_HALF_LIFE_DAYS, TRENDING_WINDOW_DAYS
+from .constraints import Market, user_constraints
 from .data import Snapshot, load_snapshot
 from .models import (
-    ALSModel, BPRModel, ContentModel, ItemCFModel, PopularityModel, RecentlyViewedModel,
-    TrendingModel,
+    ALSModel, BPRModel, ContentModel, HybridModel, ItemCFModel, PopularityModel, PreferenceModel,
+    RecentlyViewedModel, TrendingModel,
 )
 
 
@@ -31,6 +32,11 @@ class ModelStore:
         self.itemcf = ItemCFModel().fit(inter, snap.products)
         self.als = ALSModel().fit(inter, snap.products)
         self.bpr = BPRModel().fit(inter, snap.products)
+        self.hybrid = HybridModel(
+            {"als": self.als, "content": self.content, "trending": self.trending}, HYBRID_BETAS
+        )
+        self.preference = PreferenceModel().fit(snap.preferences, snap.products, self.trending)
+        self.market = Market(snap.market, snap.products)
         self.owned = snap.open_asks.groupby("user")["item"].apply(set).to_dict()
         self.seen = inter.groupby("user")["item"].apply(set).to_dict()
         self.history_size = inter.groupby("user").size().to_dict()
@@ -44,10 +50,14 @@ class ModelStore:
                     self.reload()
         return self
 
+    def constraints_for(self, user: str):
+        return user_constraints(self.snapshot.preferences, self.snapshot.usual_sizes, user)
+
     def model(self, name: str):
         return {
             "content": self.content, "recent": self.recent, "trending": self.trending,
             "popular": self.popular, "itemcf": self.itemcf, "als": self.als, "bpr": self.bpr,
+            "hybrid": self.hybrid, "preference": self.preference,
         }[name]
 
     def stats(self) -> dict:
@@ -61,4 +71,5 @@ class ModelStore:
             "users": int(inter["user"].nunique()),
             "interactions": int(len(inter)),
             "by_kind": {k: int(v) for k, v in inter["kind"].value_counts().items()},
+            "users_with_preferences": len(snap.preferences),
         }

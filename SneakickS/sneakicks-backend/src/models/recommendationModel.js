@@ -5,26 +5,29 @@ import { query } from "../config/db.js";
  * (trong so tin hieu x 0.5^(tuoi/7 ngay), cua so 30 ngay) nhung tinh bang SQL.
  * San pham chua co tuong tac xep sau theo ngay phat hanh.
  */
+const TRENDING_CTE = `
+  WITH ev AS (
+      SELECT product_id, created_at,
+             CASE WHEN dwell_ms IS NOT NULL AND dwell_ms < 3000 THEN 0.3 ELSE 1 END AS w
+        FROM user_events
+       WHERE event_type = 'view' AND product_id IS NOT NULL
+         AND created_at >= NOW() - INTERVAL '30 days'
+      UNION ALL
+      SELECT product_id, created_at, 3 FROM follows WHERE created_at >= NOW() - INTERVAL '30 days'
+      UNION ALL
+      SELECT product_id, created_at, 4 FROM bids WHERE created_at >= NOW() - INTERVAL '30 days'
+      UNION ALL
+      SELECT product_id, created_at, 6 FROM transactions
+       WHERE status <> 'cancelled' AND created_at >= NOW() - INTERVAL '30 days'
+   ), scored AS (
+      SELECT product_id,
+             SUM(w * POWER(0.5, EXTRACT(EPOCH FROM (NOW() - created_at)) / 604800.0)) AS score
+        FROM ev GROUP BY product_id
+   )`;
+
 export const trendingFallback = async (limit, exclude = []) => {
   const { rows } = await query(
-    `WITH ev AS (
-        SELECT product_id, created_at,
-               CASE WHEN dwell_ms IS NOT NULL AND dwell_ms < 3000 THEN 0.3 ELSE 1 END AS w
-          FROM user_events
-         WHERE event_type = 'view' AND product_id IS NOT NULL
-           AND created_at >= NOW() - INTERVAL '30 days'
-        UNION ALL
-        SELECT product_id, created_at, 3 FROM follows WHERE created_at >= NOW() - INTERVAL '30 days'
-        UNION ALL
-        SELECT product_id, created_at, 4 FROM bids WHERE created_at >= NOW() - INTERVAL '30 days'
-        UNION ALL
-        SELECT product_id, created_at, 6 FROM transactions
-         WHERE status <> 'cancelled' AND created_at >= NOW() - INTERVAL '30 days'
-     ), scored AS (
-        SELECT product_id,
-               SUM(w * POWER(0.5, EXTRACT(EPOCH FROM (NOW() - created_at)) / 604800.0)) AS score
-          FROM ev GROUP BY product_id
-     )
+    `${TRENDING_CTE}
      SELECT p.id AS product_id, COALESCE(s.score, 0)::float AS score
        FROM products p LEFT JOIN scored s ON s.product_id = p.id
       WHERE NOT (p.id = ANY($2::int[]))
@@ -33,6 +36,48 @@ export const trendingFallback = async (limit, exclude = []) => {
     [limit, exclude]
   );
   return rows.map((r) => ({ product_id: r.product_id, score: r.score, reason: "Trending now" }));
+};
+
+/**
+ * Du phong cho "Recommended For You" khi user da khai so thich (dich vu Python tat):
+ * Trending nhung uu tien hang da chon, chi lay doi con Ask dung size va trong ngan sach.
+ * Thieu thi bu bang Trending thuong.
+ */
+export const forYouFallback = async ({ limit, exclude = [], prefs }) => {
+  if (!prefs) return trendingFallback(limit, exclude);
+  const brands = prefs.brands || [];
+  const { rows } = await query(
+    `${TRENDING_CTE}
+     SELECT p.id AS product_id, p.brand, COALESCE(s.score, 0)::float AS score, m.size, m.price
+       FROM products p
+       LEFT JOIN scored s ON s.product_id = p.id
+       JOIN LATERAL (
+            SELECT a.size, MIN(a.price)::float AS price
+              FROM asks a
+             WHERE a.product_id = p.id AND a.status = 'active'
+               AND ((p.size_type = 'shoe' AND ($3::varchar IS NULL OR a.size = $3))
+                 OR (p.size_type = 'apparel' AND ($4::varchar IS NULL OR a.size = $4))
+                 OR p.size_type = 'os')
+             GROUP BY a.size ORDER BY MIN(a.price) ASC LIMIT 1
+       ) m ON TRUE
+      WHERE NOT (p.id = ANY($2::int[]))
+        AND ($5::numeric IS NULL OR m.price <= $5)
+      ORDER BY (p.brand = ANY($6::text[])) DESC, score DESC, p.id ASC
+      LIMIT $1`,
+    [limit, exclude, prefs.shoe_size, prefs.apparel_size, prefs.budget_max, brands]
+  );
+  const items = rows.map((r) => {
+    const where = r.size && r.size !== "OS"
+      ? `In your size ${r.size} from $${Math.round(r.price)}`
+      : `In stock from $${Math.round(r.price)}`;
+    const why = brands.includes(r.brand) ? `Because you like ${r.brand}` : "Trending now";
+    return { product_id: r.product_id, score: r.score, reason: `${where} · ${why}` };
+  });
+  if (items.length < limit) {
+    const have = [...exclude, ...items.map((i) => i.product_id)];
+    items.push(...(await trendingFallback(limit - items.length, have)));
+  }
+  return items;
 };
 
 /** Du phong cho "Similar products": cung dong giay > cung brand > cung danh muc, gia gan nhau. */

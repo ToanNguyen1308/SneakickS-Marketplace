@@ -33,7 +33,7 @@ app.use(express.json());
 app.get("/", (req, res) => {
   res.json({
     message: "SneakickS Backend is running",
-    version: "2.2.0 (GR2 lan 4 — collaborative filtering: for you / customers also viewed)",
+    version: "2.3.0 (GR2 lan 5 — hybrid, onboarding preferences, size/budget constraints)",
     endpoints: {
       products: [
         "GET    /api/products                          ?page=&limit=&brand=&category=&silhouette=&gender=&search=&sort=  (offset)",
@@ -95,6 +95,8 @@ app.get("/", (req, res) => {
         "DELETE /api/follows/:productId                                        (auth required)",
         "GET    /api/follows/:productId/status                                 (auth required)",
         "GET    /api/users/me/follows                  ?page=&limit=           (auth required)",
+        "GET    /api/users/me/preferences                                      (auth required)",
+        "PUT    /api/users/me/preferences              {brands[], shoe_size, apparel_size, budget_max}",
       ],
       notifications: [
         "GET    /api/notifications                     ?page=&limit=           (auth required)",

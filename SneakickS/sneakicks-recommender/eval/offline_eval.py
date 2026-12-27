@@ -21,11 +21,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from app.config import HYBRID_BETAS
 from app.models import (
-    ALSModel, BPRModel, ContentModel, ItemCFModel, PopularityModel, RandomModel,
+    ALSModel, BPRModel, ContentModel, HybridModel, ItemCFModel, PopularityModel, RandomModel,
     RecentlyViewedModel, TrendingModel,
 )
-from eval.datasets import load_sneakicks
+from eval.datasets import load_retailrocket, load_sneakicks
 
 REPORT_DIR = Path(__file__).resolve().parent.parent / "reports"
 
@@ -91,27 +92,60 @@ def evaluate_groups(model, sets: dict, k: int, n_items: int, groups=("A", "B", "
 
 def build_models(train: pd.DataFrame, products: pd.DataFrame, cutoff):
     items = products["id"].to_numpy()
+    trending = TrendingModel(7, 30).fit(train, items, cutoff)
+    content = ContentModel().fit(train, products, cutoff)
+    als = ALSModel().fit(train, products)
+    betas_label = " + ".join(f"{k} {v:g}" for k, v in HYBRID_BETAS.items())
+    return [
+        ("Random", RandomModel(seed=7).fit(train, items)),
+        ("Popularity", PopularityModel().fit(train, items)),
+        ("Trending (half-life 7 ngày)", trending),
+        ("Content-based (TF-IDF)", content),
+        ("Recently Viewed", RecentlyViewedModel().fit(train)),
+        ("Item-based CF", ItemCFModel().fit(train, products)),
+        ("WMF/ALS", als),
+        ("BPR", BPRModel().fit(train, products)),
+        (f"Hybrid ({betas_label})",
+         HybridModel({"als": als, "content": content, "trending": trending}, HYBRID_BETAS)),
+    ]
+
+
+# Cau hinh ALS / BPR cho RetailRocket — chon bang python -m eval.tune --dataset retailrocket.
+RR_PARAMS = {
+    "als": dict(factors=64, regularization=1.0, alpha=40.0, iterations=15),
+    "bpr": dict(factors=64, learning_rate=0.05, regularization=0.001, iterations=100),
+}
+
+
+def build_models_retailrocket(train: pd.DataFrame, products: pd.DataFrame, cutoff):
+    """RetailRocket khong co thong tin san pham ro rang -> khong co Content-based / Hybrid."""
+    items = products["id"].to_numpy()
     return [
         ("Random", RandomModel(seed=7).fit(train, items)),
         ("Popularity", PopularityModel().fit(train, items)),
         ("Trending (half-life 7 ngày)", TrendingModel(7, 30).fit(train, items, cutoff)),
-        ("Content-based (TF-IDF)", ContentModel().fit(train, products, cutoff)),
         ("Recently Viewed", RecentlyViewedModel().fit(train)),
         ("Item-based CF", ItemCFModel().fit(train, products)),
-        ("WMF/ALS", ALSModel().fit(train, products)),
-        ("BPR", BPRModel().fit(train, products)),
+        ("WMF/ALS", ALSModel(**RR_PARAMS["als"]).fit(train, products)),
+        ("BPR", BPRModel(**RR_PARAMS["bpr"]).fit(train, products)),
     ]
 
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--dataset", choices=["sneakicks", "retailrocket"], default="sneakicks")
     ap.add_argument("--test-days", type=int, default=14)
     ap.add_argument("--k", type=int, default=10)
     ap.add_argument("--min-train", type=int, default=3)
     args = ap.parse_args()
     k = args.k
 
-    inter, products = load_sneakicks()
+    if args.dataset == "retailrocket":
+        inter, products = load_retailrocket()
+        builder = build_models_retailrocket
+    else:
+        inter, products = load_sneakicks()
+        builder = build_models
     train, test, cutoff = temporal_split(inter, args.test_days)
     sets = evaluation_sets(train, test, args.min_train)
 
@@ -125,7 +159,7 @@ def main():
     print(f"User đánh giá: A = {sizes['A']} | B = {sizes['B']} | C = {sizes['C']} (K = {k})\n")
 
     results = []
-    for name, model in build_models(train, products, cutoff):
+    for name, model in builder(train, products, cutoff):
         results.append({"model": name, **evaluate_groups(model, sets, k, n_items)})
 
     def table(key: str, title: str) -> str:
@@ -155,10 +189,11 @@ def main():
 
     REPORT_DIR.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d")
-    (REPORT_DIR / f"offline_eval_{stamp}.md").write_text(report + "\n", encoding="utf-8")
-    (REPORT_DIR / f"offline_eval_{stamp}.json").write_text(
-        json.dumps({"k": k, "test_days": args.test_days, "cutoff": str(cutoff), "users": sizes,
-                    "results": results}, ensure_ascii=False, indent=2),
+    suffix = "" if args.dataset == "sneakicks" else f"_{args.dataset}"
+    (REPORT_DIR / f"offline_eval_{stamp}{suffix}.md").write_text(report + "\n", encoding="utf-8")
+    (REPORT_DIR / f"offline_eval_{stamp}{suffix}.json").write_text(
+        json.dumps({"dataset": args.dataset, "k": k, "test_days": args.test_days, "cutoff": str(cutoff),
+                    "users": sizes, "results": results}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
 

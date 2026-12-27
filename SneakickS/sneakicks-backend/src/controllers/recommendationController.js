@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import * as productModel from "../models/productModel.js";
 import * as recModel from "../models/recommendationModel.js";
+import * as preferenceModel from "../models/preferenceModel.js";
 import { callRecommender } from "../services/recommenderClient.js";
 
 const LIMIT_MAX = 24;
@@ -70,16 +71,19 @@ export const getSimilar = async (req, res) => {
 
 /**
  * GET /api/recommendations/for-you?limit=12 — "Recommended For You".
- * Da dang nhap: mo hinh tot nhat (lan 4: WMF/ALS), bo san pham da tuong tac; user moi -> Trending.
- * Khach hoac dich vu tat: Trending (SQL), van bo san pham user da tuong tac.
+ * Da dang nhap: hybrid (lan 5), user moi dung so thich da khai, loc theo size / ngan sach.
+ * Khach hoac dich vu tat: Trending (SQL), uu tien hang da chon va loc size / ngan sach neu co.
  */
 export const getForYou = async (req, res) => {
   const limit = parseLimit(req.query.limit, 12);
   const userId = req.user?.id ?? null;
+  const prefs = userId ? await preferenceModel.findByUser(userId) : null;
 
   if (userId) {
     const remote = await callRecommender("/recommend/user", {
       user_id: userId, strategy: "best", exclude_seen: true, k: limit,
+      brands: prefs?.brands?.join(","), shoe_size: prefs?.shoe_size,
+      apparel_size: prefs?.apparel_size, budget: prefs?.budget_max,
     });
     if (remote) {
       return respond(res, {
@@ -91,9 +95,9 @@ export const getForYou = async (req, res) => {
   }
   const exclude = userId ? await recModel.interactedProductIds(userId) : [];
   return respond(res, {
-    items: await recModel.trendingFallback(limit, exclude),
+    items: await recModel.forYouFallback({ limit, exclude, prefs }),
     source: "fallback",
-    model: "trending-sql",
+    model: prefs ? "preference-sql" : "trending-sql",
   });
 };
 

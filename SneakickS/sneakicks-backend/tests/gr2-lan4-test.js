@@ -55,8 +55,11 @@ const main = async () => {
   check("For You khong lap lai san pham user da xem / theo doi / mua / dang ban",
     repeated.length === 0, repeated.length ? `lap: ${repeated.join(",")}` : `${touchedSet.size} SP da tuong tac`);
 
-  const jordan = r.data.data?.filter((p) => p.brand === "Jordan" || p.brand === "Nike").length;
-  check("For You dung gu persona Jordan (phan lon Jordan/Nike)", jordan >= 8, `${jordan}/12 Jordan hoac Nike`);
+  // Ban du phong (Trending SQL) khong ca nhan hoa nen chi kiem tra gu khi goi y den tu mo hinh.
+  if (r.data.source === "recommender") {
+    const jordan = r.data.data?.filter((p) => p.brand === "Jordan" || p.brand === "Nike").length;
+    check("For You dung gu persona Jordan (phan lon Jordan/Nike)", jordan >= 8, `${jordan}/12 Jordan hoac Nike`);
+  }
 
   r = await api("GET", "/api/recommendations/for-you?limit=12");
   check("Khach chua dang nhap nhan Trending", r.status === 200 && r.data.count === 12 && /trending/.test(r.data.model),
